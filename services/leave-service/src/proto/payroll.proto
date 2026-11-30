@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package payroll;
+
+service PayrollService {
+  rpc IsPayrollLocked (PayrollLockRequest)
+      returns (PayrollLockResponse);
+}
+
+message PayrollLockRequest {
+  string tenantId = 1;
+  string employeeId = 2;
+  int32 year = 3;
+  int32 month = 4;
+}
+
+message PayrollLockResponse {
+  bool isLocked = 1;
+}

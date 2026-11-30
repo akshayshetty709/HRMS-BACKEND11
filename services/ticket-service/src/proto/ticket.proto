@@ -1,0 +1,34 @@
+syntax="proto3" // this is a version
+
+
+// below line package like a main of the project service
+package ticket 
+
+
+
+service ticketService{
+rpc getTicketById(CicketRequest) returns (TicketResponce)
+rpc createTicketById(CreateTicketRequest) returns (TicketResponce)
+}
+
+
+
+message TicketRequest{
+    string ticketId =1;
+}
+
+message CreateTicketRequest{
+    string ticketId = 1;
+    string priority = 2;
+}
+
+message TicketResponce{
+    string ticketId = 1;
+    string priority = 2;
+}
+
+
+
+// service : ticketService
+// methods : getTicketById,createTicketById
+// message : Request and responce types

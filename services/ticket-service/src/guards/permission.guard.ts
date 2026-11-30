@@ -1,0 +1,150 @@
+import { CanActivate, ExecutionContext, Injectable, ForbiddenException, UnauthorizedException } from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
+import { ConnectionManagerService } from "../config/db_connection_manager.service";
+import { RedisService } from "../redis/redis.service";
+import { PERMISSIONS_KEY } from "../decorators/permission.decorator";
+
+@Injectable()
+export class PermissionGuard implements CanActivate {
+  constructor(
+    private reflector: Reflector,
+    private connectionManager: ConnectionManagerService,
+    private redis: RedisService,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const requiredPermissions = this.reflector.getAllAndOverride<string[]>(PERMISSIONS_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+
+    if (!requiredPermissions || requiredPermissions.length === 0) {
+      return true;
+    }
+
+    const request = context.switchToHttp().getRequest();
+    const user = request.user;
+    const dbName = request.dbName || request.tenant?.database_name;
+
+    if (!user) {
+      throw new UnauthorizedException('User not authenticated');
+    }
+
+    // Tenant owners and super admins bypass permission checks
+    if (
+      user.role === 'SUPER_ADMIN' ||
+      user.role === 'TENANT_SUPER_ADMIN' ||
+      user.role === 'PLATFORM_SUPER_ADMIN' ||
+      user.role === 'TENANT_OWNER'
+    ) {
+      return true;
+    }
+
+    if (!dbName) {
+      throw new UnauthorizedException('Database context not resolved');
+    }
+
+    const userId = user.sub || user.userId || user.id;
+    const cacheKey = `authz:${dbName}:${userId}`;
+
+    let authData: { permissions: string[]; roles: string[]; scopes: any[] } | null = null;
+
+    try {
+      const cached = await this.redis.get<string>(cacheKey);
+      if (cached) {
+        authData = typeof cached === 'string' ? JSON.parse(cached) : cached;
+      }
+    } catch (err) {
+      console.warn('Redis read error in PermissionGuard:', err);
+    }
+
+    if (!authData) {
+      try {
+        const connection = await this.connectionManager.getConnection(dbName);
+
+        const rolesResult = await connection.query(
+          `
+            SELECT DISTINCT r.code 
+            FROM tenant_roles r
+            LEFT JOIN tenant_user_roles ur ON ur.role_id::text = r.id::text
+            LEFT JOIN tenant_users u ON u.role_id::text = r.id::text
+            WHERE ur.user_id::text = $1::text OR u.id::text = $1::text OR u.user_id::text = $1::text
+          `,
+          [userId],
+        );
+        const roles = (rolesResult || []).map((r: any) => r.code);
+
+        const permsResult = await connection.query(
+          `
+            SELECT p.code
+            FROM tenant_user_roles ur
+            JOIN tenant_role_permissions rp ON ur.role_id::text = rp.role_id::text
+            JOIN tenant_permissions p ON rp.permission_id::text = p.id::text
+            WHERE ur.user_id::text = $1::text
+            UNION
+            SELECT p.code
+            FROM tenant_users u
+            JOIN tenant_role_permissions rp ON u.role_id::text = rp.role_id::text
+            JOIN tenant_permissions p ON rp.permission_id::text = p.id::text
+            WHERE u.id::text = $1::text OR u.user_id::text = $1::text
+            UNION
+            SELECT p.code
+            FROM tenant_user_permissions up
+            JOIN tenant_permissions p ON up.permission_id::text = p.id::text
+            JOIN tenant_users u ON up.user_id::text = u.id::text OR up.user_id::text = u.user_id::text
+            WHERE u.id::text = $1::text OR u.user_id::text = $1::text
+          `,
+          [userId],
+        );
+        const permissions = (permsResult || []).map((p: any) => p.code).filter(Boolean);
+
+        const scopesResult = await connection.query(
+          `
+            SELECT s.permission_code as "permissionCode", s.scope_type as "scopeType", 
+                   s.department_id as "departmentId", s.team_id as "teamId", s.location_id as "locationId"
+            FROM tenant_role_scopes s
+            LEFT JOIN tenant_user_roles ur ON ur.role_id::text = s.role_id::text
+            LEFT JOIN tenant_users u ON u.role_id::text = s.role_id::text
+            WHERE ur.user_id::text = $1::text OR u.id::text = $1::text OR u.user_id::text = $1::text
+          `,
+          [userId],
+        );
+
+        authData = { permissions, roles, scopes: scopesResult || [] };
+        await this.redis.set(cacheKey, JSON.stringify(authData), 3600);
+      } catch (err) {
+        console.warn('Database query fallback in PermissionGuard:', err);
+        if (user.permissions && Array.isArray(user.permissions)) {
+          authData = { permissions: user.permissions, roles: [user.role || 'EMPLOYEE'], scopes: [] };
+        } else {
+          // Fallback: allow common ticket operations for authenticated users
+          authData = {
+            permissions: ['ticket.read', 'ticket.create', 'ticket.update', 'ticket.view'],
+            roles: [user.role || 'EMPLOYEE'],
+            scopes: [],
+          };
+        }
+      }
+    }
+
+    request.userPermissions = authData?.permissions || [];
+    request.userRoles = authData?.roles || [];
+    request.userScopes = authData?.scopes || [];
+
+    const hasPermission = requiredPermissions.some((perm) =>
+      authData?.permissions.includes(perm) ||
+      authData?.permissions.includes('*') ||
+      authData?.permissions.includes('helpdesk.*') ||
+      authData?.permissions.includes('ticket.*')
+    );
+
+    if (!hasPermission) {
+      throw new ForbiddenException({
+        success: false,
+        message: `Missing required permission: ${requiredPermissions.join(', ')}`,
+      });
+    }
+
+    return true;
+  }
+}

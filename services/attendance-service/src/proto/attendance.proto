@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package attendance;
+
+service AttendanceService {
+    rpc GetMonthlySummary (AttendanceSummaryRequest)
+        returns (AttendanceSummaryResponse);
+
+    /* ===== rpc GetDailyAttendance (DailyAttendanceRequest)
+        returns (DailyAttendanceResponse); ===== */
+    
+    /* ===== rpc IsAttendanceLocked (AttendanceLockRequest)
+        returns (AttendanceLockResponse); =====*/
+}
+
+message AttendanceSummaryRequest {
+    string employee_id = 1;
+    int32 month = 2;
+    int32 year = 3;
+}
+
+/* =====
+message DailyAttendanceRequest {
+    string employee_id = 1;
+    string date = 2;
+}
+
+message AttendanceLockRequest {
+    string date = 1;
+}
+===== */
+
+
+message AttendanceSummaryResponse {
+    string employee_id = 1;
+
+    int32 total_working_days = 2;
+    int32 present_days = 3;
+    int32 absent_days = 4;
+    int32 leave_days = 5;
+    int32 lop_days = 6;
+
+    int32 total_work_minutes = 7;
+}
+
+/* =====
+message DailyAttendanceResponse {
+    string date = 1;
+    string status = 2;
+    int32 worked_minutes = 3;
+}
+
+message AttendanceLockResponse {
+    bool locked = 1;
+}
+===== */

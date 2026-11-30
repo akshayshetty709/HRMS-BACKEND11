@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package employee;
+
+service EmployeeService {
+  rpc GetEmployeeById (GetEmployeeByIdRequest) returns (EmployeeResponse);
+}
+
+message GetEmployeeByIdRequest {
+  string id = 1;
+}
+
+message EmployeeResponse {
+  string id = 1;
+  string firstName = 2;
+  string lastName = 3;
+  string email = 4;
+  bool isDeleted = 5;
+}
