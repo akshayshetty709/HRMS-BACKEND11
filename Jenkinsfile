@@ -9,7 +9,7 @@ pipeline {
                       ssh -A -o StrictHostKeyChecking=no ubuntu@16.4.23.97  "
                       set -e
                       rm -rf /home/ubuntu/Backend
-                      git clone -b main git@github.com:HRMsOwn/Backend.git /home/ubuntu/Backend
+                      git clone -b main git@github.com:akshayshetty709/HRMS-BACKEND11.git /home/ubuntu/Backend
                       "
                     '''
                 }
